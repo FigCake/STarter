@@ -15,7 +15,7 @@ func simulate(doors []Door, shell func(string, string, string, int32) error, wal
 	if err := shell("runas", systemDir()+`\cmd.exe`, wallCommand(systemDir(), doors, private), windows.SW_HIDE); err != nil {
 		return false, nil, errors.New("system.notAllowed")
 	}
-	sure, why = proven(doors, wallRules, public, patience{})
+	sure, why = proven(doors, wallRules, public, patience{rules: -1})
 	return sure, why, nil
 }
 

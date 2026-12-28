@@ -2,7 +2,7 @@ name: Windows firewall
 on:
   push:
     branches: [main]
-    paths: ['firewall/**']
+    paths: ['firewall/**', '.github/workflows/firewall.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -27,3 +27,6 @@ jobs:
           $env:TMP = $full
           go version
           go test -mod=readonly -count=1 -v -timeout 3m .
+      - name: Compare administrator and standard user firewall access
+        working-directory: firewall
+        run: ./reader.ps1

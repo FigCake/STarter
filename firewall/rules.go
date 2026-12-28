@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Reading the rules of the firewall back. Only Windows has them, and the test runs everywhere; the Android app is built without this.
@@ -89,4 +90,67 @@ func letsIn(rules []string, doors []Door) bool {
 		}
 	}
 	return true
+}
+
+// patience is how long each of the two things may take that wallCommand does one after the other.
+type patience struct{ rules, network, pause time.Duration }
+
+// proven waits until what wallCommand does can be seen: first the rules, then that the network is not a public one any more, where they
+// would not help. public is nil when the network was to stay as it is. Not knowing is never taken for a yes; why then tells what was seen.
+func proven(doors []Door, rules func() ([]string, error), public func() (bool, error), p patience) (sure bool, why []string) {
+	var list []string
+	var err error
+	unread := 0
+	if !within(p.rules, p.pause, func() (done, stop bool) {
+		if list, err = rules(); err != nil {
+			unread++
+			return false, unread == 3 // waiting does not make them readable
+		}
+		unread = 0
+		return letsIn(list, doors), false
+	}) {
+		if err != nil {
+			return false, []string{"rules not readable: " + err.Error()}
+		}
+		return false, append([]string{"rules missing or blocked"}, about(list, doors)...)
+	}
+	if public == nil {
+		return true, nil
+	}
+	still := false
+	if within(p.network, p.pause, func() (done, stop bool) {
+		still, err = public()
+		return err == nil && !still, false
+	}) {
+		return true, nil
+	}
+	if err != nil {
+		return false, []string{"network unknown: " + err.Error()}
+	}
+	return false, []string{"network still public"}
+}
+
+// within asks again and again until it is done. The last time begins after the time is over, so what came late still counts.
+func within(limit, pause time.Duration, ask func() (done, stop bool)) bool {
+	for end := time.Now().Add(limit); ; {
+		time.Sleep(pause)
+		last := time.Now().After(end)
+		done, stop := ask()
+		if done || stop || last {
+			return done
+		}
+	}
+}
+
+// about picks the rules for these programs, and those that are called like ours, to see how this Windows writes them.
+func about(rules []string, doors []Door) (out []string) {
+	for _, s := range rules {
+		r := readRule(s)
+		if r.only("Name", "STarter") || slices.ContainsFunc(doors, func(d Door) bool { return r.only("App", d.Program) }) {
+			if out = append(out, s); len(out) == 12 {
+				break
+			}
+		}
+	}
+	return
 }

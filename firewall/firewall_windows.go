@@ -32,20 +32,23 @@ func systemDir() string {
 	return d
 }
 
-func wallRules() (out []string) {
+func wallRules() (out []string, err error) {
 	k, err := registry.OpenKey(registry.LOCAL_MACHINE, `SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules`, registry.QUERY_VALUE)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	defer k.Close()
-	names, _ := k.ReadValueNames(-1)
+	names, err := k.ReadValueNames(-1)
+	if err != nil {
+		return nil, err
+	}
 	for _, n := range names {
-		if s, _, err := k.GetStringValue(n); err == nil {
+		if s, _, err := k.GetStringValue(n); err == nil { // it can have been deleted since
 			if x, err := registry.ExpandString(s); err == nil { // a program can be written as %ProgramFiles%\...
 				s = x
 			}
 			out = append(out, s)
 		}
 	}
-	return
+	return out, nil
 }

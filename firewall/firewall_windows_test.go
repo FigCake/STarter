@@ -23,6 +23,13 @@ func TestTheRealFirewall(t *testing.T) {
 			t.Log(err, string(out)) // there may be nothing to delete
 		}
 	}
+	wallRules := func() []string {
+		l, err := wallRules()
+		if err != nil {
+			t.Fatal("the rules cannot be read: ", err)
+		}
+		return l
+	}
 	netsh := systemDir() + `\netsh.exe advfirewall firewall `
 	defer func() {
 		for _, d := range doors {
@@ -48,6 +55,9 @@ func TestTheRealFirewall(t *testing.T) {
 	kept()
 	if !letsIn(wallRules(), doors) {
 		t.Fatal("not open")
+	}
+	if n := len(about(wallRules(), doors)); n < 4 {
+		t.Error("the log would show only", n)
 	}
 	if letsIn(wallRules(), []Door{{doors[0].Program, "8001"}}) {
 		t.Error("open on another port")

@@ -15,7 +15,7 @@ type App struct {
 	log []string
 }
 
-func (a *App) doors() []Door { return []Door{{"test.exe", "28517"}} }
+func (a *App) doors() []Door { return []Door{{"test.exe", "8000"}} }
 func (a *App) Settings() settings { return a.state }
 func (a *App) Change(f func(*settings)) error { f(&a.state); return nil }
 func (a *App) SetNotice(s string) { a.notice = s }

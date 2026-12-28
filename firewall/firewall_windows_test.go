@@ -15,6 +15,17 @@ func TestTheRealFirewall(t *testing.T) {
 	if os.Getenv("GITHUB_ACTIONS") != "true" && os.Getenv("STARTER_FIREWALL") == "" {
 		t.Skip("changes the firewall of this computer")
 	}
+	if os.Getenv("GITHUB_ACTIONS") == "true" {
+		// Compare the runner's workspace volume with the Windows system volume.
+		t.Log("default temp", os.TempDir())
+		dir, err := os.MkdirTemp(filepath.Join(os.Getenv("SystemRoot"), "Temp"), "FirewallTest-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.RemoveAll(dir) })
+		t.Setenv("TMP", dir)
+		t.Setenv("TEMP", dir)
+	}
 	doors := []Door{{filepath.Join(t.TempDir(), "홍 길동", "node.exe"), "8000"}, {filepath.Join(t.TempDir(), "STarter.exe"), "28517-28536"}}
 	// netsh must be able to resolve both application paths.
 	exe, err := os.Executable()
@@ -52,6 +63,7 @@ func TestTheRealFirewall(t *testing.T) {
 	if letsIn(wallRules(), doors) {
 		t.Error("open before")
 	}
+	t.Log(wallCommand(systemDir(), doors, 0))
 	run(wallCommand(systemDir(), doors, 0))
 	kept := func() { // to see how this Windows writes them, when something is wrong
 		for _, r := range wallRules() {

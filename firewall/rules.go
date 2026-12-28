@@ -1,0 +1,92 @@
+//go:build !hosted
+
+package system
+
+import (
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// Reading the rules of the firewall back. Only Windows has them, and the test runs everywhere; the Android app is built without this.
+
+// rule is what a rule says about each thing. Some things can be there several times.
+type rule map[string][]string
+
+// readRule takes a rule apart as Windows writes it: "v2.31|Action=Allow|Active=TRUE|Dir=In|Protocol=6|LPort=8000|App=C:\node.exe|...",
+// the same in every language. Several ports are LPort2_10=1-9.
+func readRule(s string) rule {
+	r := rule{}
+	for _, f := range strings.Split(s, "|") {
+		if k, v, ok := strings.Cut(f, "="); ok {
+			if strings.HasPrefix(k, "LPort") {
+				k = "LPort"
+			}
+			r[k] = append(r[k], v)
+		}
+	}
+	return r
+}
+
+// only says that these are all the values, and that there are no others.
+func (r rule) only(k string, of ...string) bool {
+	return len(r[k]) > 0 && !slices.ContainsFunc(r[k], func(v string) bool {
+		return !slices.ContainsFunc(of, func(o string) bool { return strings.EqualFold(v, o) })
+	})
+}
+
+// The addresses of Tailscale, in each way to write them.
+var tailnetForms = []string{"100.64.0.0/255.192.0.0", "100.64.0.0/10", "100.64.0.0-100.127.255.255"}
+
+// home and tail are the two rules that wallCommand makes for a door.
+func (r rule) home() bool {
+	return r.only("RA4", "LocalSubnet") && len(r["LA4"]) == 0 &&
+		(len(r["Profile"]) == 0 || slices.Contains(r["Profile"], "Private") && slices.Contains(r["Profile"], "Domain"))
+}
+
+func (r rule) tail() bool {
+	return r.only("RA4", tailnetForms...) && r.only("LA4", tailnetForms...) && len(r["Profile"]) == 0
+}
+
+// meets says whether a rule is about any of these ports. Without ports it is about all of them.
+func (r rule) meets(ports string) bool {
+	from, to, ok := span(ports)
+	return !ok || len(r["LPort"]) == 0 || slices.ContainsFunc(r["LPort"], func(v string) bool {
+		a, b, ok := span(v) // Windows also has names, for ports of its own
+		return ok && a <= to && from <= b
+	})
+}
+
+func span(ports string) (from, to int, ok bool) {
+	a, b, many := strings.Cut(ports, "-")
+	if !many {
+		b = a
+	}
+	from, err := strconv.Atoi(a)
+	to, err2 := strconv.Atoi(b)
+	return from, to, err == nil && err2 == nil
+}
+
+// letsIn says whether the rules that Windows keeps let other devices through every door, both from the own network and through
+// Tailscale. A rule that blocks one of its ports wins over all that allow it, wherever it holds.
+func letsIn(rules []string, doors []Door) bool {
+	for _, d := range doors {
+		home, tail := false, false
+		for _, s := range rules {
+			r := readRule(s)
+			if !r.only("App", d.Program) || !r.only("Active", "TRUE") || !r.only("Dir", "In") || len(r["Protocol"]) > 0 && !r.only("Protocol", "6") {
+				continue
+			}
+			if r.only("Action", "Block") && r.meets(d.Ports) {
+				return false
+			}
+			if r.only("Action", "Allow") && r.only("LPort", d.Ports) {
+				home, tail = home || r.home(), tail || r.tail()
+			}
+		}
+		if !home || !tail {
+			return false
+		}
+	}
+	return true
+}

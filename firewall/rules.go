@@ -3,6 +3,8 @@
 package system
 
 import (
+	"errors"
+	"io/fs"
 	"slices"
 	"strconv"
 	"strings"
@@ -39,10 +41,11 @@ func (r rule) only(k string, of ...string) bool {
 // The addresses of Tailscale, in each way to write them.
 var tailnetForms = []string{"100.64.0.0/255.192.0.0", "100.64.0.0/10", "100.64.0.0-100.127.255.255"}
 
-// home and tail are the two rules that wallCommand makes for a door.
+// home and tail are the two rules that wallCommand makes for a door. One that also holds in public networks is not ours: it opens more
+// than the user has agreed to, and ours take its place, so finding it means that they are not there.
 func (r rule) home() bool {
 	return r.only("RA4", "LocalSubnet") && len(r["LA4"]) == 0 &&
-		(len(r["Profile"]) == 0 || slices.Contains(r["Profile"], "Private") && slices.Contains(r["Profile"], "Domain"))
+		r.only("Profile", "Private", "Domain") && slices.Contains(r["Profile"], "Private") && slices.Contains(r["Profile"], "Domain")
 }
 
 func (r rule) tail() bool {
@@ -96,7 +99,7 @@ func letsIn(rules []string, doors []Door) bool {
 type patience struct{ rules, network, pause time.Duration }
 
 // proven waits until what wallCommand does can be seen: first the rules, then that the network is not a public one any more, where they
-// would not help. public is nil when the network was to stay as it is. Not knowing is never taken for a yes; why then tells what was seen.
+// would not help. public is nil when there is nothing to ask about it. Not knowing is never taken for a yes; why then tells what was seen.
 func proven(doors []Door, rules func() ([]string, error), public func() (bool, error), p patience) (sure bool, why []string) {
 	var list []string
 	var err error
@@ -140,6 +143,35 @@ func within(limit, pause time.Duration, ask func() (done, stop bool)) bool {
 			return done
 		}
 	}
+}
+
+// ownPublic says whether the network with the first of these addresses is a public one. Without an address there is none that could
+// be, as on a computer that others reach only through Tailscale. An error means that it is not known, which is not the same as no.
+func ownPublic(lan []string, find func(address string) int, ask func(network int) (bool, error)) (bool, error) {
+	if len(lan) == 0 {
+		return false, nil
+	}
+	n := find(lan[0])
+	if n == 0 {
+		return false, errors.New("network without an interface")
+	}
+	return ask(n)
+}
+
+// readAll reads the rules with these names. One that has been deleted since does not count any more; anything else that cannot be read
+// could be a rule that blocks, so then nothing is known.
+func readAll(names []string, read func(name string) (string, error)) (out []string, err error) {
+	for _, n := range names {
+		s, err := read(n)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, nil
 }
 
 // about picks the rules for these programs, and those that are called like ours, to see how this Windows writes them.

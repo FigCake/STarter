@@ -9,14 +9,17 @@ import (
 
 // AllowFirewall's home=false path, with injected shell and registry calls,
 // untranslated error key and a single immediate verification. No real UAC.
-func simulate(doors []Door, shell func(string, string, string, int32) error, wallRules func() ([]string, error)) (sure bool, why []string, err error) {
+func simulate(doors []Door, known bool, check func() (bool, error), shell func(string, string, string, int32) error, wallRules func() ([]string, error)) (sure bool, why []string, err error) {
 	doors = longDoors(doors)
 	private := 0
 	var public func() (bool, error)
+	if !known {
+		public = check
+	}
 	if err := shell("runas", systemDir()+`\cmd.exe`, wallCommand(systemDir(), doors, private), windows.SW_HIDE); err != nil {
 		return false, nil, errors.New("system.notAllowed")
 	}
-	sure, why = proven(doors, wallRules, public, patience{rules: -1})
+	sure, why = proven(doors, wallRules, public, patience{rules: -1, network: -1})
 	return sure, why, nil
 }
 
@@ -34,7 +37,7 @@ func TestElevationResult(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls, reads := 0, 0
-			sure, why, err := simulate(doors, func(verb, file, args string, show int32) error {
+			sure, why, err := simulate(doors, true, nil, func(verb, file, args string, show int32) error {
 				calls++
 				if verb != "runas" || file != systemDir()+"\\cmd.exe" || args != wallCommand(systemDir(), doors, 0) || show != windows.SW_HIDE {
 					t.Fatal("unexpected elevation request")
@@ -56,6 +59,36 @@ func TestElevationResult(t *testing.T) {
 				}
 			} else if err != nil || reads != 1 || sure != tc.installed || (len(why) == 0) != sure {
 				t.Fatal("verification", sure, why, err, reads)
+			}
+		})
+	}
+}
+
+func TestWhenInitialLookupFails(t *testing.T) {
+	doors := []Door{{"test.exe", "8000"}}
+	for _, tc := range []struct {
+		name string
+		public bool
+		err error
+		want bool
+	}{
+		{"still_unknown", false, errors.New("unavailable"), false},
+		{"public", true, nil, false},
+		{"private", false, nil, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := &App{}
+			checked := false
+			_, err := a.openWall(false, func() (bool, error) { return false, errors.New("initial failure") },
+				func(d []Door, home, known bool) (bool, []string, error) {
+					return simulate(d, known, func() (bool, error) {
+						checked = true
+						return tc.public, tc.err
+					}, func(string, string, string, int32) error { return nil },
+						func() ([]string, error) { return theirs(doors[0].Program), nil })
+				})
+			if !checked || (err == nil) != tc.want || (a.Settings().Wall != "") != tc.want {
+				t.Fatal("unexpected recheck", checked, err, a.Settings())
 			}
 		})
 	}

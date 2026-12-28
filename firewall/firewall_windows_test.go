@@ -1,14 +1,18 @@
 package system
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
 // The rules that netsh makes are read back as Windows keeps them. It adds rules for programs that do not exist and takes them away
@@ -92,6 +96,9 @@ func TestTheRealNetwork(t *testing.T) {
 	}
 	public, err := networkPublic(n)
 	t.Log("network", n, "public", public, err)
+	if again, err2 := PublicNetwork(); again != public || (err == nil) != (err2 == nil) {
+		t.Error("the question before says", again, err2)
+	}
 	if _, err := networkPublic(1 << 30); err == nil {
 		t.Error("knows a network that is not there")
 	}
@@ -120,5 +127,33 @@ func TestShortNamesAreSpelledOut(t *testing.T) {
 	got := longDoors([]Door{{short, "1"}, {short + `\node\node.exe`, "2"}})
 	if got[0] != (Door{dir, "1"}) || got[1] != (Door{dir + `\node\node.exe`, "2"}) {
 		t.Error(got)
+	}
+}
+
+// How the registry says that a rule has gone and that one cannot be read. It uses a key of its own for this user.
+func TestRulesInTheRegistry(t *testing.T) {
+	const path = `Software\STarter test of rules`
+	k, _, err := registry.CreateKey(registry.CURRENT_USER, path, registry.ALL_ACCESS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.DeleteKey(registry.CURRENT_USER, path)
+	defer k.Close()
+	k.SetStringValue("a", "one")
+	k.SetExpandStringValue("b", `%SystemRoot%\two`)
+	k.SetDWordValue("c", 3)
+	if l, err := rulesIn(k); err != nil || !slices.Equal(l, []string{"one", os.Getenv("SystemRoot") + `\two`, ""}) {
+		t.Error(l, err)
+	}
+	if _, _, err := k.GetStringValue("gone"); !errors.Is(err, fs.ErrNotExist) {
+		t.Error("a deleted rule would count as an error:", err)
+	}
+	blind, err := registry.OpenKey(registry.CURRENT_USER, path, registry.SET_VALUE)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blind.Close()
+	if l, err := rulesIn(blind); err == nil || l != nil || errors.Is(err, fs.ErrNotExist) {
+		t.Error("read without the permission to:", l, err)
 	}
 }

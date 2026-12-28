@@ -4,6 +4,9 @@ package system
 
 import (
 	"errors"
+	"fmt"
+	"io/fs"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -94,5 +97,89 @@ func TestWhatComesLateCounts(t *testing.T) {
 	}
 	if sure, why := proven(doors, rules, public, patience{40 * time.Millisecond, 40 * time.Millisecond, time.Millisecond}); !sure {
 		t.Error(why)
+	}
+}
+
+// The question before the firewall opens.
+func TestWhetherTheOwnNetworkIsPublic(t *testing.T) {
+	failed := errors.New("PowerShell failed")
+	says := func(public bool, err error) func(int) (bool, error) {
+		return func(n int) (bool, error) {
+			if n != 7 {
+				t.Error("asked about", n)
+			}
+			return public, err
+		}
+	}
+	// What Windows says goes through isPublic, as in networkPublic.
+	lines := func(out string) func(int) (bool, error) {
+		return func(n int) (bool, error) {
+			public, known := isPublic(out, n)
+			if !known {
+				return false, failed
+			}
+			return public, nil
+		}
+	}
+	never := func(int) (bool, error) { t.Error("asked"); return true, nil }
+	lan := []string{"192.168.0.5", "10.0.0.2"}
+	for name, x := range map[string]struct {
+		lan           []string
+		network       int
+		ask           func(int) (bool, error)
+		public, known bool
+	}{
+		"public":                           {lan, 7, says(true, nil), true, true},
+		"private":                          {lan, 7, says(false, nil), false, true},
+		"PowerShell fails":                 {lan, 7, says(false, failed), false, false},
+		"no interface has the address":     {lan, 0, never, false, false},
+		"the interface is not in the list": {lan, 7, lines("12 1"), false, false},
+		"a new kind of network":            {lan, 7, lines("7 3"), false, false},
+		"only Tailscale":                   {nil, 0, never, false, true},
+	} {
+		public, err := ownPublic(x.lan, func(a string) int {
+			if a != lan[0] {
+				t.Error("looked for", a)
+			}
+			return x.network
+		}, x.ask)
+		if public != x.public || (err == nil) != x.known {
+			t.Error(name, public, err)
+		}
+	}
+}
+
+// Rules come and go while they are read. That is no error, and not being allowed to read one is.
+func TestRulesThatGoWhileTheyAreRead(t *testing.T) {
+	const app = `C:\STarter\node.exe`
+	doors, good := []Door{{app, "8000"}}, theirs(app)
+	denied := errors.New("access is denied")
+	names := []string{"0", "1", "2"}
+	read := func(faults map[string]error) func(string) (string, error) {
+		return func(n string) (string, error) {
+			if err := faults[n]; err != nil {
+				return "", fmt.Errorf("rule %s: %w", n, err)
+			}
+			return good[n[0]-'0'], nil
+		}
+	}
+	if l, err := readAll(names, read(map[string]error{"2": fs.ErrNotExist})); err != nil || !slices.Equal(l, good[:2]) {
+		t.Error("deleted meanwhile:", l, err)
+	}
+	if l, err := readAll(names, read(map[string]error{"2": denied})); !errors.Is(err, denied) || l != nil {
+		t.Error("not readable:", l, err)
+	}
+	p := patience{10 * time.Second, 10 * time.Second, time.Millisecond}
+	times := 0
+	if sure, why := proven(doors, func() ([]string, error) {
+		if times++; times == 1 { // one of ours is being replaced
+			return readAll(names, read(map[string]error{"0": fs.ErrNotExist}))
+		}
+		return readAll(names, read(nil))
+	}, nil, p); !sure || times != 2 {
+		t.Error("looked", times, "times", why)
+	}
+	if sure, why := proven(doors, func() ([]string, error) { return readAll(names, read(map[string]error{"1": denied})) }, nil, p); sure || !strings.Contains(strings.Join(why, ""), "denied") {
+		t.Error(sure, why)
 	}
 }

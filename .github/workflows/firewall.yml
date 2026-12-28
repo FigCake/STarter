@@ -21,7 +21,7 @@ jobs:
         run: |
           Write-Host "Unmodified TMP=$env:TMP TEMP=$env:TEMP"
           go version
-          go test -count=1 -v -run 'TestTheReal|TestShort|TestOnly|TestNotKnowing|TestWhatComesLate' .
+          go test -count=1 -v -run 'TestTheReal|TestTheFirewall|TestShort|TestOnly|TestNotKnowing|TestWh|TestRules' .
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           go test -count=1 -v -run '^TestElevationResult$' .
       - name: Compare administrator and standard user firewall access

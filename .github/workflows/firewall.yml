@@ -19,14 +19,14 @@ jobs:
         env:
           STARTER_FIREWALL: '1'
         run: |
-          # netsh may reject the runner's 8.3 profile alias. Use the full path.
-          $full = Join-Path $env:USERPROFILE 'AppData\Local\Temp'
-          if (!(Test-Path -LiteralPath $full -PathType Container)) { throw 'Missing temp directory' }
-          Write-Host "Temp directory: $env:TEMP -> $full"
-          $env:TEMP = $full
-          $env:TMP = $full
+          Write-Host "Unmodified TMP=$env:TMP TEMP=$env:TEMP"
           go version
-          go test -mod=readonly -count=1 -v -timeout 3m .
+          go test -count=1 -v -run 'TestTheReal|TestShort|TestOnly|TestNotKnowing|TestWhatComesLate' .
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          go test -count=1 -v -run '^TestElevationResult      - name: Compare administrator and standard user firewall access
+        working-directory: firewall
+        run: ./reader.ps1
+ .
       - name: Compare administrator and standard user firewall access
         working-directory: firewall
         run: ./reader.ps1

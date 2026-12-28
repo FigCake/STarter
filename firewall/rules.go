@@ -154,3 +154,20 @@ func about(rules []string, doors []Door) (out []string) {
 	}
 	return
 }
+
+// spelledOut writes a path without names like RUNNER~1, which stand for longer ones. The firewall does not take a program that is written
+// that way, and Windows itself can hand such paths to the launcher. long asks Windows, which knows only what is there: what is not
+// there yet stays as it is, below a folder that is.
+func spelledOut(p string, long func(string) (string, error)) string {
+	if !strings.Contains(p, "~") {
+		return p
+	}
+	if l, err := long(p); err == nil && l != "" {
+		return l
+	}
+	i := strings.LastIndexByte(p, '\\')
+	if i <= 0 {
+		return p
+	}
+	return spelledOut(p[:i], long) + p[i:]
+}

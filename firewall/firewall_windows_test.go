@@ -7,6 +7,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"golang.org/x/sys/windows"
 )
 
 // The rules that netsh makes are read back as Windows keeps them. It adds rules for programs that do not exist and takes them away
@@ -15,7 +17,8 @@ func TestTheRealFirewall(t *testing.T) {
 	if os.Getenv("GITHUB_ACTIONS") != "true" && os.Getenv("STARTER_FIREWALL") == "" {
 		t.Skip("changes the firewall of this computer")
 	}
-	doors := []Door{{filepath.Join(t.TempDir(), "홍 길동", "node.exe"), "8000"}, {filepath.Join(t.TempDir(), "STarter.exe"), "28517-28536"}}
+	// Without longDoors this fails where the folder for temporary files is C:\Users\RUNNER~1\..., as on the computers of GitHub.
+	doors := longDoors([]Door{{filepath.Join(t.TempDir(), "홍 길동", "node.exe"), "8000"}, {filepath.Join(t.TempDir(), "STarter.exe"), "28517-28536"}})
 	run := func(args string) {
 		c := exec.Command(systemDir() + `\cmd.exe`)
 		c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CmdLine: `cmd.exe ` + args}
@@ -78,5 +81,44 @@ func TestTheRealFirewall(t *testing.T) {
 	if letsIn(wallRules(), doors) {
 		kept()
 		t.Error("open through Tailscale without a rule for it")
+	}
+}
+
+// What the launcher asks PowerShell. This changes nothing.
+func TestTheRealNetwork(t *testing.T) {
+	n := mainNetwork()
+	if n == 0 {
+		t.Skip("no network")
+	}
+	public, err := networkPublic(n)
+	t.Log("network", n, "public", public, err)
+	if _, err := networkPublic(1 << 30); err == nil {
+		t.Error("knows a network that is not there")
+	}
+}
+
+// Windows gives a folder a short name, and we get the long one back, also for a file in it that is not there.
+func TestShortNamesAreSpelledOut(t *testing.T) {
+	dir, err := longPath(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir = filepath.Join(dir, "a folder with a long name 홍 길동")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	from, _ := windows.UTF16PtrFromString(dir)
+	buf := make([]uint16, 1024)
+	if _, err := windows.GetShortPathName(from, &buf[0], uint32(len(buf))); err != nil {
+		t.Fatal(err)
+	}
+	short := windows.UTF16ToString(buf)
+	t.Log(short)
+	if !strings.Contains(filepath.Base(short), "~") {
+		t.Skip("this drive makes no short names")
+	}
+	got := longDoors([]Door{{short, "1"}, {short + `\node\node.exe`, "2"}})
+	if got[0] != (Door{dir, "1"}) || got[1] != (Door{dir + `\node\node.exe`, "2"}) {
+		t.Error(got)
 	}
 }

@@ -3,6 +3,7 @@
 package system
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -63,5 +64,36 @@ func TestOnlyRulesForTheseProgramsAndPortsCount(t *testing.T) {
 		if letsIn(x.rules, doors) != x.want {
 			t.Error(name)
 		}
+	}
+}
+
+func TestShortNamesOfFolders(t *testing.T) {
+	asked := 0
+	long := func(p string) (string, error) { // only these are there
+		asked++
+		switch p {
+		case `C:\Users\RUNNER~1`:
+			return `C:\Users\runneradmin`, nil
+		case `C:\Users\RUNNER~1\STARTE~1.EXE`:
+			return `C:\Users\runneradmin\STarter new.exe`, nil
+		}
+		return "", errors.New("not there")
+	}
+	for p, want := range map[string]string{
+		`C:\Users\RUNNER~1\STARTE~1.EXE`:          `C:\Users\runneradmin\STarter new.exe`,
+		`C:\Users\RUNNER~1\STarter\node\node.exe`: `C:\Users\runneradmin\STarter\node\node.exe`,
+		`C:\Users\RUNNER~1\not~there\node.exe`:    `C:\Users\runneradmin\not~there\node.exe`,
+		`E:\GONE~1\node.exe`:                      `E:\GONE~1\node.exe`,
+		`\\server\SHARE~1\node.exe`:               `\\server\SHARE~1\node.exe`,
+		`~`:                                       `~`,
+		"":                                        "",
+	} {
+		if got := spelledOut(p, long); got != want {
+			t.Error(p, "became", got)
+		}
+	}
+	asked = 0
+	if p := `C:\Users\홍 길동\STarter\node\node.exe`; spelledOut(p, long) != p || asked > 0 {
+		t.Error("changed a path that has no short names")
 	}
 }

@@ -10,6 +10,7 @@ import (
 // AllowFirewall's home=false path, with injected shell and registry calls,
 // untranslated error key and a single immediate verification. No real UAC.
 func simulate(doors []Door, shell func(string, string, string, int32) error, wallRules func() ([]string, error)) (sure bool, why []string, err error) {
+	doors = longDoors(doors)
 	private := 0
 	var public func() (bool, error)
 	if err := shell("runas", systemDir()+`\cmd.exe`, wallCommand(systemDir(), doors, private), windows.SW_HIDE); err != nil {

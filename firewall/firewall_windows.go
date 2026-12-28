@@ -1,8 +1,16 @@
 package system
 
 import (
+	"context"
+	"errors"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
+	"time"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -22,6 +30,32 @@ func wallCommand(dir string, doors []Door, private int) string {
 		todo = append(todo, dir+`\WindowsPowerShell\v1.0\powershell.exe -NoProfile -NonInteractive -Command Set-NetConnectionProfile -InterfaceIndex `+strconv.Itoa(private)+` -NetworkCategory Private`)
 	}
 	return `/d /s /c "` + strings.Join(todo, " & ") + `"`
+}
+
+func isPublic(out string, network int) (public, known bool) {
+	for _, l := range strings.Split(out, "\n") {
+		if f := strings.Fields(l); len(f) == 2 && f[0] == strconv.Itoa(network) {
+			return f[1] == "0", true
+		}
+	}
+	return false, false
+}
+
+func mainNetwork() int {
+	lan, _ := Addresses()
+	if len(lan) == 0 {
+		return 0
+	}
+	ifs, _ := net.Interfaces()
+	for _, i := range ifs {
+		as, _ := i.Addrs()
+		for _, x := range as {
+			if n, ok := x.(*net.IPNet); ok && n.IP.String() == lan[0] {
+				return i.Index
+			}
+		}
+	}
+	return 0
 }
 
 func systemDir() string {
@@ -51,4 +85,58 @@ func wallRules() (out []string, err error) {
 		}
 	}
 	return out, nil
+}
+
+func longDoors(doors []Door) (out []Door) {
+	for _, d := range doors {
+		out = append(out, Door{spelledOut(d.Program, longPath), d.Ports})
+	}
+	return
+}
+
+func longPath(p string) (string, error) {
+	from, err := windows.UTF16PtrFromString(p)
+	if err != nil {
+		return "", err
+	}
+	for size := uint32(windows.MAX_PATH); ; {
+		buf := make([]uint16, size)
+		n, err := windows.GetLongPathName(from, &buf[0], size)
+		if err != nil {
+			return "", err
+		}
+		if n < size {
+			return windows.UTF16ToString(buf[:n]), nil
+		}
+		size = n + 1 // n is what it needs
+	}
+}
+
+func Hide(c *exec.Cmd) {
+	c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: windows.CREATE_NO_WINDOW}
+}
+
+func networkPublic(network int) (bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	c := exec.CommandContext(ctx, systemDir()+`\WindowsPowerShell\v1.0\powershell.exe`, "-NoProfile", "-NonInteractive", "-Command",
+		"Get-NetConnectionProfile | ForEach-Object { [string]$_.InterfaceIndex + ' ' + [int]$_.NetworkCategory }")
+	Hide(c)
+	out, err := c.Output()
+	if err != nil {
+		return false, err
+	}
+	public, known := isPublic(string(out), network)
+	if !known {
+		return false, errors.New("network not listed")
+	}
+	return public, nil
+}
+
+func TailscaleExe() string {
+	exe := filepath.Join(os.Getenv("ProgramFiles"), "Tailscale", "tailscale.exe")
+	if _, err := os.Stat(exe); err == nil {
+		return exe
+	}
+	return ""
 }

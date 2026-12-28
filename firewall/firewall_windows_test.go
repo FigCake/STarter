@@ -9,13 +9,30 @@ import (
 	"testing"
 )
 
-// The rules that netsh makes are read back as Windows keeps them. It adds rules for programs that do not exist and takes them away
+// The rules that netsh makes are read back as Windows keeps them. It adds rules for temporary copies of the test executable and takes them away
 // again, which needs an administrator: set STARTER_FIREWALL=1 and run it as one.
 func TestTheRealFirewall(t *testing.T) {
 	if os.Getenv("GITHUB_ACTIONS") != "true" && os.Getenv("STARTER_FIREWALL") == "" {
 		t.Skip("changes the firewall of this computer")
 	}
 	doors := []Door{{filepath.Join(t.TempDir(), "홍 길동", "node.exe"), "8000"}, {filepath.Join(t.TempDir(), "STarter.exe"), "28517-28536"}}
+	// netsh must be able to resolve both application paths.
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range doors {
+		if err := os.MkdirAll(filepath.Dir(d.Program), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(d.Program, data, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
 	run := func(args string) {
 		c := exec.Command(systemDir() + `\cmd.exe`)
 		c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CmdLine: `cmd.exe ` + args}

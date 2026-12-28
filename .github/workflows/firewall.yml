@@ -23,10 +23,7 @@ jobs:
           go version
           go test -count=1 -v -run 'TestTheReal|TestShort|TestOnly|TestNotKnowing|TestWhatComesLate' .
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          go test -count=1 -v -run '^TestElevationResult      - name: Compare administrator and standard user firewall access
-        working-directory: firewall
-        run: ./reader.ps1
- .
+          go test -count=1 -v -run '^TestElevationResult$' .
       - name: Compare administrator and standard user firewall access
         working-directory: firewall
         run: ./reader.ps1

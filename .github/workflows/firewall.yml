@@ -1,0 +1,23 @@
+name: Windows firewall
+on:
+  push:
+    branches: [main]
+    paths: ['firewall/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  firewall:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Test rule parsing and Windows Firewall
+        working-directory: firewall
+        env:
+          STARTER_FIREWALL: '1'
+        run: |
+          go version
+          go test -mod=readonly -count=1 -v -timeout 3m .
